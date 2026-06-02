@@ -1,3 +1,8 @@
+> [!WARNING]
+> This action is fully vibe-coded.
+> I do not understand what the code does under the hood or if it has any problems.
+
+
 # JavaLLMReport
 
 A GitHub Action that scans your Java source for an `@LLMGenerated` annotation and posts a
