@@ -1,0 +1,26 @@
+name: Self-test
+
+# Runs this action against its own bundled fixtures so every PR exercises the
+# composite action end-to-end and posts a demo report comment.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # needed for the "new in PR" badge
+
+      - name: Run the action on bundled fixtures
+        uses: ./
+        with:
+          scan-path: src/test/resources/samples
+          include-tests: 'true'
+          fail-on: 'NONE'
+          title: '🤖 LLM-Generated Code Report (self-test)'

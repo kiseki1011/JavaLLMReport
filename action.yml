@@ -1,0 +1,142 @@
+name: 'Java LLM-Generated Report'
+description: 'Scan Java source for @LLMGenerated annotations and report counts + details on the pull request.'
+author: 'kiseki1011'
+branding:
+  icon: 'search'
+  color: 'purple'
+
+inputs:
+  scan-path:
+    description: 'Directory to scan, relative to the repo root. Use a multi-line value for several paths.'
+    required: false
+    default: '.'
+  include-tests:
+    description: "Also scan sources under 'src/test/'."
+    required: false
+    default: 'false'
+  fail-on:
+    description: 'Comma-separated Evaluation values that fail the build (e.g. "SECURITY_PROBLEM"). Use NONE to never fail.'
+    required: false
+    default: 'NONE'
+  comment:
+    description: 'Create/update a sticky PR comment with the report (pull_request events only).'
+    required: false
+    default: 'true'
+  report-out:
+    description: 'Path of the generated markdown report file.'
+    required: false
+    default: 'llm-report.md'
+  title:
+    description: 'Report heading.'
+    required: false
+    default: '🤖 LLM-Generated Code Report'
+  java-version:
+    description: 'JDK version used to run the scanner.'
+    required: false
+    default: '21'
+  github-token:
+    description: 'Token used to post the PR comment (needs pull-requests: write).'
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  report-path:
+    description: 'Path to the generated markdown report.'
+    value: ${{ steps.scan.outputs.report-path }}
+  total-count:
+    description: 'Total number of @LLMGenerated elements found.'
+    value: ${{ steps.scan.outputs.total-count }}
+  problem-count:
+    description: 'Findings evaluated as NEEDS_REFACTOR / PERFORMANCE_PROBLEM / SECURITY_PROBLEM.'
+    value: ${{ steps.scan.outputs.problem-count }}
+  security-count:
+    description: 'Findings evaluated as SECURITY_PROBLEM.'
+    value: ${{ steps.scan.outputs.security-count }}
+  not-reviewed-count:
+    description: 'Findings evaluated as NOT_REVIEWED.'
+    value: ${{ steps.scan.outputs.not-reviewed-count }}
+  failing-count:
+    description: 'Findings matching fail-on.'
+    value: ${{ steps.scan.outputs.failing-count }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Set up JDK
+      uses: actions/setup-java@v5
+      with:
+        distribution: 'temurin'
+        java-version: ${{ inputs.java-version }}
+
+    - name: Compute changed Java files
+      id: changed
+      if: ${{ github.event_name == 'pull_request' }}
+      shell: bash
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      run: |
+        set -euo pipefail
+        out="$RUNNER_TEMP/llm-changed-java.txt"
+        : > "$out"
+        if git diff --name-only "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/llm-all-changed.txt" 2>/dev/null; then
+          grep -E '\.java$' "$RUNNER_TEMP/llm-all-changed.txt" > "$out" || true
+        else
+          echo "::warning::Could not diff $BASE_SHA..$HEAD_SHA. Check out with 'fetch-depth: 0' to enable the 'new in PR' badge."
+        fi
+        echo "file=$out" >> "$GITHUB_OUTPUT"
+
+    - name: Run @LLMGenerated scanner
+      id: scan
+      shell: bash
+      env:
+        INPUT_SCAN_PATH: ${{ inputs.scan-path }}
+        INPUT_INCLUDE_TESTS: ${{ inputs.include-tests }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_REPORT_OUT: ${{ inputs.report-out }}
+        INPUT_TITLE: ${{ inputs.title }}
+        CHANGED_FILE: ${{ steps.changed.outputs.file }}
+        # Use the PR head SHA for blob links so line anchors match the PR's files.
+        GITHUB_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      run: |
+        set -euo pipefail
+        args=(--report-out "$INPUT_REPORT_OUT" --fail-on "$INPUT_FAIL_ON" --title "$INPUT_TITLE")
+        while IFS= read -r p; do
+          if [ -n "$p" ]; then args+=(--scan-path "$p"); fi
+        done <<< "$INPUT_SCAN_PATH"
+        if [ "$INPUT_INCLUDE_TESTS" = "true" ]; then args+=(--include-tests); fi
+        if [ -n "${CHANGED_FILE:-}" ] && [ -f "$CHANGED_FILE" ]; then args+=(--changed-files "$CHANGED_FILE"); fi
+        java -jar "$GITHUB_ACTION_PATH/dist/scanner-all.jar" "${args[@]}"
+
+    - name: Post sticky PR comment
+      # Runs even when the scan step failed the build (so the report is still posted),
+      # but not when the job was cancelled.
+      if: ${{ !cancelled() && inputs.comment == 'true' && github.event_name == 'pull_request' }}
+      uses: actions/github-script@v8
+      env:
+        REPORT_PATH: ${{ inputs.report-out }}
+      with:
+        github-token: ${{ inputs.github-token }}
+        script: |
+          const fs = require('fs');
+          const marker = '<!-- llm-report -->';
+          const body = fs.readFileSync(process.env.REPORT_PATH, 'utf8');
+          const { owner, repo } = context.repo;
+          const issue_number = context.payload.pull_request.number;
+          try {
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number, per_page: 100,
+            });
+            const existing = comments.find(
+              (c) => c.user.type === 'Bot' && c.body && c.body.includes(marker)
+            );
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }
+          } catch (e) {
+            // Fork PRs run with a read-only token and cannot comment on the base repo.
+            // The full report is still in the job summary; see the fork-safe pattern in the README.
+            core.warning(`Could not post PR comment (read-only token on fork PRs?): ${e.message}`);
+          }

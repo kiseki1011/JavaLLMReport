@@ -1,0 +1,27 @@
+# Consumer example — copy into the repo you want to scan as
+# .github/workflows/llm-report.yml
+#
+# Posts/updates a single sticky comment on every PR with a count of each
+# @LLMGenerated evaluation plus a per-element detail table.
+name: LLM Report
+
+on:
+  pull_request:
+
+permissions:
+  contents: read         # for checkout
+  pull-requests: write   # to create/update the sticky comment
+
+jobs:
+  llm-report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # enables the "🆕 new in PR" badge (PR diff)
+
+      - uses: kiseki1011/JavaLLMReport@v1
+        with:
+          scan-path: src/main/java
+          # Fail the check on the most serious finding (optional):
+          fail-on: SECURITY_PROBLEM
