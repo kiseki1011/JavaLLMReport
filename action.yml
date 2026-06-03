@@ -1,4 +1,4 @@
-name: 'Java LLM-Generated Report'
+name: 'Check for LLM-Generated Java Code'
 description: 'Scan Java source for @LLMGenerated annotations and report counts + details on the pull request.'
 author: 'kiseki1011'
 branding:
@@ -29,7 +29,7 @@ inputs:
   title:
     description: 'Report heading.'
     required: false
-    default: '🤖 LLM-Generated Code Report'
+    default: '🤖 Check for LLM-Generated Java Code'
   java-version:
     description: 'JDK version used to run the scanner.'
     required: false
